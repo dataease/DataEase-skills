@@ -7,6 +7,7 @@
 | 功能 | 命令 | 说明 |
 |------|------|------|
 | 📊 数据探索 | `inspect_data.py` | 查询数据集、字段信息 |
+| 🔎 看板问数 | `query_data.py` | 按看板/图表拉取业务数据 |
 | 📈 图表部署 | `deploy.py` | 创建图表并自动截图 |
 | 📋 多图看板 | `multi_deploy.py` | 创建多图表仪表板 |
 | 🏢 组织管理 | `capture_dashboard.py` | 查询/切换组织 |
@@ -53,6 +54,12 @@ python3 scripts/inspect_data.py --list-datasets
 # 查询字段
 python3 scripts/inspect_data.py --dataset "销售数据"
 
+# 列出看板内图表
+python3 scripts/query_data.py list-views --resource-name "销售总览"
+
+# 拉取看板业务数据（可指定图表）
+python3 scripts/query_data.py query-data --resource-name "销售总览" --view-title "各产品销售额"
+
 # 创建图表（自动截图）
 python3 scripts/deploy.py bar '各产品销售额' '销售数据' '产品' '实际销售'
 
@@ -79,6 +86,7 @@ dataease-v2-chart-skill/
 ├── package.json          # Node 依赖
 ├── scripts/
 │   ├── inspect_data.py   # 数据探索
+│   ├── query_data.py     # 看板/图表业务数据查询
 │   ├── deploy.py         # 图表部署
 │   ├── multi_deploy.py   # 多图表部署
 │   ├── engine.py         # 图表引擎

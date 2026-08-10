@@ -12,7 +12,7 @@ function printHelp() {
 
 Options:
   --url            DataEase preview URL
-  --token          X-DE-TOKEN to inject into localStorage as user.token
+  --token          X-DE-TOKEN to inject into localStorage (2.10.21+ uses de_v2_user.token prefix)
   --width          Browser viewport width in pixels
   --height         Browser viewport height in pixels
   --wait-seconds   Extra wait time after canvas is visible
@@ -384,11 +384,32 @@ async function main() {
     });
 
     const now = Date.now();
+    // DataEase >= 2.10.21 prefixes user.* keys via useCache (default de_v2_user.token).
+    // Inject both prefixed and legacy keys for 2.10.20 and 2.10.26 compatibility.
     await page.addInitScript(
       ({ injectedToken, cacheToken, cacheExp, cacheTime }) => {
-        localStorage.setItem('user.token', cacheToken);
-        localStorage.setItem('user.exp', cacheExp);
-        localStorage.setItem('user.time', cacheTime);
+        const pathname = window.location.pathname.replace('mobile.html', '');
+        const match = pathname.match(/^\/([^/]+)/);
+        const prefix = match ? `${match[1]}_` : 'de_v2_';
+        const keys = [
+          'user.token',
+          'user.exp',
+          'user.time',
+          `${prefix}user.token`,
+          `${prefix}user.exp`,
+          `${prefix}user.time`
+        ];
+        const values = {
+          'user.token': cacheToken,
+          'user.exp': cacheExp,
+          'user.time': cacheTime,
+          [`${prefix}user.token`]: cacheToken,
+          [`${prefix}user.exp`]: cacheExp,
+          [`${prefix}user.time`]: cacheTime
+        };
+        for (const key of keys) {
+          localStorage.setItem(key, values[key]);
+        }
         localStorage.setItem('__de_raw_token__', injectedToken);
       },
       {
