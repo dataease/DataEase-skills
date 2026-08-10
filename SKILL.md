@@ -1,6 +1,6 @@
 ---
 name: dataease
-description: DataEase V2 全能技能 - 创建图表看板、查询数据集、管理组织、导出截图/PDF。支持柱状图、折线图、饼图、明细表，部署后自动截图展示。
+description: DataEase V2 全能技能 - 创建图表看板、查询数据集、按看板/图表拉取业务数据、管理组织、导出截图/PDF。支持柱状图、折线图、饼图、明细表，部署后自动截图展示。
 environment:
   required:
     - DATAEASE_ACCESS_KEY
@@ -21,6 +21,7 @@ security:
 | 功能模块 | 命令 | 说明 |
 |---------|------|------|
 | 📊 数据探索 | `inspect_data.py` | 查询数据集列表、字段信息 |
+| 🔎 看板问数 | `query_data.py` | 列出看板图表并拉取业务数据（销售额、明细等） |
 | 📈 图表部署 | `deploy.py` | 创建单图表并自动截图 |
 | 📋 多图看板 | `multi_deploy.py` | 创建多图表仪表板并自动截图 |
 | 🏢 组织管理 | `capture_dashboard.py list-orgs/switch-org` | 查询/切换组织 |
@@ -31,8 +32,8 @@ security:
 
 作为 DataEase 自动化专家：
 1. **执行优先**: 直接运行工具，不预先展示代码
-2. **结果导向**: 优先展示截图，再说明逻辑
-3. **单次往复**: 一次完成从探索到部署的全过程
+2. **结果导向**: 问数优先返回 `rows` 业务数据；可视化场景再展示截图
+3. **单次往复**: 一次完成从定位看板到拉数/部署的全过程
 
 ## 🚀 环境配置
 
@@ -91,6 +92,48 @@ python3 scripts/inspect_data.py --dataset "<数据集名称或ID>"
 ```
 
 字段类型：`0`=文本, `1`=日期, `2`=指标, `3`=数值
+
+---
+
+## 🔎 看板问数（WorkBuddy 查报表数据）
+
+用于从**已有仪表板/大屏**中拉出图表业务数据（销售额、明细等），而不是只截图。
+
+### 推荐流程
+1. `list-resources` 找到看板
+2. `list-views` 列出看板内图表
+3. `query-data` 按图表拉数并回答业务问题
+
+### 列出看板内图表
+```bash
+python3 scripts/query_data.py list-views --resource-name "销售总览"
+# 或
+python3 scripts/query_data.py list-views --resource-id <仪表板ID> --busi-type dashboard
+```
+
+### 查询全部图表数据
+```bash
+python3 scripts/query_data.py query-data --resource-name "销售总览"
+```
+
+### 按图表标题查询
+```bash
+python3 scripts/query_data.py query-data --resource-name "销售总览" --view-title "各产品销售额"
+```
+
+### 按图表 ID 查询
+```bash
+python3 scripts/query_data.py query-data --resource-id <仪表板ID> --view-id <图表ID>
+```
+
+### 常用参数
+- `--busi-type`: `dashboard`（仪表板）或 `dataV`（大屏）
+- `--org-id`: 指定组织
+- `--result-count`: 返回行数上限
+- `--page-size` / `--go-page`: 明细表分页
+- `--include-raw`: 附带原始接口响应（体积较大，默认关闭）
+
+**返回要点**：`charts[].rows` 为人可读行数据（字段名→值），Agent 应优先据此回答问数，不要只复述原始 JSON。
 
 ---
 
@@ -342,6 +385,7 @@ skills/dataease-chart-skill/
 ├── package.json          # Node 依赖
 ├── scripts/
 │   ├── inspect_data.py   # 数据探索
+│   ├── query_data.py     # 看板/图表业务数据查询
 │   ├── deploy.py         # 单图表部署
 │   ├── multi_deploy.py   # 多图表部署
 │   ├── engine.py         # 图表引擎

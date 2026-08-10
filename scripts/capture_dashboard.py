@@ -312,7 +312,8 @@ def aes_decrypt(cipher_text, secret_key):
     if proc.returncode != 0:
         stderr = proc.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(stderr or "openssl 解密 dekey 失败")
-    return proc.stdout.decode("utf-8")
+    # OpenSSL 在部分 Windows 环境下可能输出非严格 UTF-8 字节，公钥 PEM 按容错解码
+    return proc.stdout.decode("utf-8", errors="ignore").strip() or proc.stdout.decode("latin-1").strip()
 
 
 def split_dekey(dekey):
@@ -676,6 +677,15 @@ def load_auth(args):
     if getattr(args, "x_de_token", ""):
         return {"auth_mode": "token"}
 
+    # 与 inspect_data 一致：优先 AK/SK，避免 Windows+OpenSSL 密码登录解码问题
+    if args.access_key and args.secret_key:
+        try:
+            ask_auth = build_ask_auth(args.access_key, args.secret_key)
+            ask_auth["auth_mode"] = "ask_token"
+            return ask_auth
+        except Exception as err:
+            print_json({"ok": False, "stage": "auth", "error": str(err)}, 1)
+
     has_password_auth = bool(args.username or args.password)
     if has_password_auth:
         missing = []
@@ -695,26 +705,17 @@ def load_auth(args):
         except Exception as err:
             print_json({"ok": False, "stage": "auth", "error": str(err)}, 1)
 
-    missing = []
-    if not args.access_key:
-        missing.append("DATAEASE_ACCESS_KEY")
-    if not args.secret_key:
-        missing.append("DATAEASE_SECRET_KEY")
-    if missing:
-        missing.extend(["DATAEASE_USERNAME", "DATAEASE_PASSWORD"])
-        print_json({
-            "ok": False,
-            "stage": "config",
-            "error": "缺少鉴权配置，请提供 accessKey/secretKey 或 username/password",
-            "missing": missing,
-        }, 1)
-
-    try:
-        ask_auth = build_ask_auth(args.access_key, args.secret_key)
-        ask_auth["auth_mode"] = "ask_token"
-        return ask_auth
-    except Exception as err:
-        print_json({"ok": False, "stage": "auth", "error": str(err)}, 1)
+    print_json({
+        "ok": False,
+        "stage": "config",
+        "error": "缺少鉴权配置，请提供 accessKey/secretKey 或 username/password",
+        "missing": [
+            "DATAEASE_ACCESS_KEY",
+            "DATAEASE_SECRET_KEY",
+            "DATAEASE_USERNAME",
+            "DATAEASE_PASSWORD",
+        ],
+    }, 1)
 
 
 def add_common_auth_args(parser):

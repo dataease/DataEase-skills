@@ -1,6 +1,6 @@
 interface:
   display_name: "DataEase 全能技能"
-  short_description: "创建图表看板、查询数据、管理组织、导出截图/PDF"
+  short_description: "创建图表看板、查询看板业务数据、管理组织、导出截图/PDF"
   icon: "chart-bar"
   color: "blue"
-  default_prompt: "Use dataease skill to explore datasets, create charts and dashboards, manage organizations, list resources, and export screenshots or PDFs. Charts are automatically captured and displayed."
+  default_prompt: "Use dataease skill to explore datasets, list dashboard charts, query chart business data for Q&A, create charts and dashboards, manage organizations, list resources, and export screenshots or PDFs."

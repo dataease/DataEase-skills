@@ -93,7 +93,41 @@
 - `extWaitTime=0`
 - `resultFormat=0`
 
-## 5. 鉴权说明
+## 5. 查询看板详情（含图表定义）
+
+### 接口地址
+
+`POST /de2api/dataVisualization/findById`
+
+### 请求参数
+
+- `id`：仪表板/大屏 ID
+- `busiFlag`：`dashboard` 或 `dataV`
+- `source`：固定 `main`
+- `resourceTable`：默认 `core`
+
+### 本技能的用途
+
+`query_data.py list-views / query-data` 通过该接口读取 `canvasViewInfo`，得到图表 ID、标题、类型与字段配置。
+
+## 6. 查询图表业务数据
+
+### 接口地址
+
+`POST /de2api/chartData/getData`
+
+### 请求体
+
+完整图表视图对象（来自 `canvasViewInfo`），并附带：
+
+- `sceneId`：所属看板 ID
+- `chartExtRequest`：过滤/下钻/结果行数等扩展请求
+
+### 本技能的用途
+
+`query_data.py query-data` 调用该接口拉取销售额、明细等业务数据，并将 `tableRow` / `series` 归一化为 `charts[].rows`。
+
+## 7. 鉴权说明
 
 当前按以下配置项接入：
 
@@ -135,11 +169,13 @@
 
 - `x-de-token`
 
-## 6. 当前脚本对应动作
+## 8. 当前脚本对应动作
 
 - `list-orgs`
 - `switch-org`
 - `list-resources`
 - `capture`
+- `query_data.py list-views`
+- `query_data.py query-data`
 
 如果实际网关存在额外签名规则，请按部署环境调整 `scripts/capture_dashboard.py`。

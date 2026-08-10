@@ -206,7 +206,7 @@ class MultiDataEaseChartEngine(DataEaseChartEngine):
             "status": 0,
             "dataState": "ready",
             "selfWatermarkStatus": True,
-            "checkVersion": "2.10.20",
+            "checkVersion": "2.10.26",
             "pid": "0",
             "mobileLayout": False,
             "canvasStyleData": json.dumps(canvas_style_data, separators=(',', ':'), ensure_ascii=False),
