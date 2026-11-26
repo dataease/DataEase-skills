@@ -1,4 +1,8 @@
-import json, re, time, random, os, sys
+import json
+import os
+import random
+import re
+import time
 
 # Local SDK client
 from client import DataEaseClient
@@ -40,20 +44,13 @@ class DataEaseChartEngine:
         """Fetch dataset metadata and build rendering context"""
         dataset_id = self.resolve_dataset_id(dataset_name_or_id)
 
-        # DataEase v2 often uses datasetGroup for the tree structure
-        resp = self.client.get(f"/datasetTree/details/{dataset_id}", timeout=30)
-
-        if resp.status_code != 200:
-            # Fallback to the original method if the specific tree detail endpoint fails
-            resp = self.client.post(f"/datasetField/listByDatasetGroup/{dataset_id}")
-            fields = resp.json().get('data', [])
-        else:
-            data = resp.json().get('data', {})
-            fields = data.get('allFields', [])
-            if not fields:
-                # Try to get from datasetField/listByDatasetGroup if tree details is empty
-                resp = self.client.post(f"/datasetField/listByDatasetGroup/{dataset_id}")
-                fields = resp.json().get('data', [])
+        resp = self.client.post(f"/datasetTree/details/{dataset_id}", timeout=30)
+        data = resp.json().get("data") if resp.ok else None
+        fields = data.get("allFields") if isinstance(data, dict) else None
+        if not fields:
+            resp = self.client.post(f"/datasetField/listByDatasetGroup/{dataset_id}", timeout=30)
+            resp.raise_for_status()
+            fields = resp.json().get("data")
 
         if not fields:
             raise ValueError(f"No fields found for dataset {dataset_id}")
@@ -68,6 +65,7 @@ class DataEaseChartEngine:
             "DATASET_GROUP_ID": dataset_id,
             "DATASOURCE_ID": datasource_id,
             "DATASET_TABLE_ID": table_id,
+            "XAXIS_FIELDS": [],
         }
 
         # Map axis fields (supports multi-measure if needed)
@@ -77,6 +75,7 @@ class DataEaseChartEngine:
             if not f: raise ValueError(f"X-Axis Field '{name}' not found")
             ctx[f"XAXIS{suffix}_FIELD_ID"] = f['id']
             ctx[f"XAXIS{suffix}_DE_NAME"] = f['dataeaseName']
+            ctx["XAXIS_FIELDS"].append(f)
 
         for i, name in enumerate(y_names):
             suffix = "" if i == 0 else str(i+1)
@@ -98,22 +97,21 @@ class DataEaseChartEngine:
 
         return ctx
 
-    def deploy(self, chart_type, title, dataset_id, x_names, y_names, layout=None):
-        # 1. Directory standardization
-        # Use relative path from this script (scripts/engine.py) to templates/
+    def render_chart_template(self, chart_type, dataset_id, x_names, y_names, view_id, content_id):
+        if chart_type == "table_info" and not x_names:
+            raise ValueError("Detail tables require at least one column in x_axis")
+
         base_dir = os.path.dirname(os.path.abspath(__file__))
         tpl_dir = os.path.join(base_dir, "..", "templates", f"chart_{chart_type}")
 
         if not os.path.exists(tpl_dir):
             raise FileNotFoundError(f"Template directory {tpl_dir} not found")
 
-        with open(os.path.join(tpl_dir, "template.j2")) as f: template_str = f.read()
-        with open(os.path.join(tpl_dir, "params.json")) as f:
+        with open(os.path.join(tpl_dir, "template.j2"), encoding="utf-8") as f:
+            template_str = f.read()
+        with open(os.path.join(tpl_dir, "params.json"), encoding="utf-8") as f:
             raw_params = json.load(f)
 
-        # 2. Build Context (Flatten params + dynamic IDs)
-        ctx = {}
-        # Flatten nested params.json
         def flatten_dict(d):
             items = {}
             for k, v in d.items():
@@ -123,14 +121,11 @@ class DataEaseChartEngine:
                     items[k] = v
             return items
 
-        ctx.update(flatten_dict(raw_params))
-        ctx.update(self.get_dataset_ctx(dataset_id, x_names, y_names))
-
-        # 3. Runtime Randomization
-        view_id, content_id = self.rand_id(), self.rand_id()
+        dataset_ctx = self.get_dataset_ctx(dataset_id, x_names, y_names)
+        ctx = flatten_dict(raw_params)
+        ctx.update(dataset_ctx)
         ctx.update({"VIEW_ID": view_id, "CONTENT_ID": content_id, "SCENE_ID": "0"})
 
-        # 4. Thorough Parameterization (Global substitution)
         def rep(m):
             k = m.group(1).strip()
             if k in ctx:
@@ -139,73 +134,72 @@ class DataEaseChartEngine:
 
         rendered = re.sub(r"\{\{\s*(\w+)\s*\}\}", rep, template_str)
         payload = json.loads(rendered)
+        view_info = payload["canvasViewInfo"][view_id]
 
-        # 5. Type Closure & Payload Finalization
+        if chart_type == "table_info":
+            column_defaults = view_info["xAxis"][0]
+            view_info["xAxis"] = [
+                {
+                    **column_defaults,
+                    **field,
+                    "fieldShortName": field.get("fieldShortName") or field["dataeaseName"],
+                    "summary": "count" if field["deType"] in (0, 1, 7) else "sum",
+                }
+                for field in dataset_ctx["XAXIS_FIELDS"]
+            ]
+        else:
+            self.update_chart_field_names(view_info, dataset_ctx, x_names, y_names)
+        return payload
+
+    @staticmethod
+    def update_chart_field_names(view_info, dataset_ctx, x_names, y_names):
+        def deep_update_field_names(obj, target_id, new_name):
+            if isinstance(obj, dict):
+                if str(obj.get("id")) == str(target_id):
+                    obj["name"] = new_name
+                    if "description" in obj:
+                        obj["description"] = new_name
+                    if "originName" in obj:
+                        obj["originName"] = new_name
+                    if "dbFieldName" in obj:
+                        obj["dbFieldName"] = None
+                    for key in ("optionLabel", "optionShowName"):
+                        if key in obj:
+                            _, delimiter, suffix = obj[key].partition("(")
+                            obj[key] = new_name + delimiter + suffix
+                for value in obj.values():
+                    deep_update_field_names(value, target_id, new_name)
+            elif isinstance(obj, list):
+                for item in obj:
+                    deep_update_field_names(item, target_id, new_name)
+
+        for axis, names in (("X", x_names), ("Y", y_names)):
+            for i, name in enumerate(names):
+                suffix = "" if i == 0 else str(i + 1)
+                field_id = dataset_ctx[f"{axis}AXIS{suffix}_FIELD_ID"]
+                deep_update_field_names(view_info, field_id, name)
+
+        def replace_sample_names(obj, replacements):
+            if isinstance(obj, dict):
+                for key, value in obj.items():
+                    if isinstance(value, str):
+                        for sample, name in replacements:
+                            if sample in value:
+                                obj[key] = value.replace(sample, name)
+                    else:
+                        replace_sample_names(value, replacements)
+            elif isinstance(obj, list):
+                for item in obj:
+                    replace_sample_names(item, replacements)
+
+        if x_names and y_names:
+            replace_sample_names(view_info, (("访问平台", x_names[0]), ("访问次数", y_names[0]), ("浏览量", y_names[0])))
+
+    def deploy(self, chart_type, title, dataset_id, x_names, y_names, layout=None):
+        view_id, content_id = self.rand_id(), self.rand_id()
+        payload = self.render_chart_template(chart_type, dataset_id, x_names, y_names, view_id, content_id)
         board_name = f"{title}_{int(time.time())}"
-
-        # Override title in canvasViewInfo
-        if "canvasViewInfo" in payload and view_id in payload["canvasViewInfo"]:
-            view_info = payload["canvasViewInfo"][view_id]
-            view_info["title"] = title
-
-            # Deep update all field names (xAxis, yAxis, labels, tooltips, etc.)
-            def deep_update_field_names(obj, target_id, new_name):
-                if isinstance(obj, dict):
-                    if str(obj.get("id")) == str(target_id):
-                        obj["name"] = new_name
-                        if "description" in obj: obj["description"] = new_name
-                        if "originName" in obj: obj["originName"] = new_name
-                        # 核心修复：DataEase V2 在某些场景下会回退到 dbFieldName，强制设为 null 或同步
-                        if "dbFieldName" in obj: obj["dbFieldName"] = None
-
-                        # 特殊修复：处理 DataEase 特有的标签和提示框拼接字段 (如 "访问平台(求和)")
-                        # 我们无法预知原始模板里的名字，所以这里尝试匹配常见的拼接模式
-                        if "optionLabel" in obj:
-                            obj["optionLabel"] = new_name + (obj["optionLabel"].partition("(")[1] + obj["optionLabel"].partition("(")[2] if "(" in obj["optionLabel"] else "")
-                        if "optionShowName" in obj:
-                            obj["optionShowName"] = new_name + (obj["optionShowName"].partition("(")[1] + obj["optionShowName"].partition("(")[2] if "(" in obj["optionShowName"] else "")
-
-                    for v in obj.values():
-                        deep_update_field_names(v, target_id, new_name)
-                elif isinstance(obj, list):
-                    for item in obj:
-                        deep_update_field_names(item, target_id, new_name)
-
-            # Apply updates for X and Y axis fields
-            # We use the field IDs obtained from dataset metadata to find and replace
-            dataset_ctx = self.get_dataset_ctx(dataset_id, x_names, y_names)
-
-            # Pre-scan templates/params.json for the old names to ensure replacement works
-            # or use common default names from templates
-            old_names_to_clear = ["访问次数", "访问平台", "浏览量"]
-
-            for i, x_name in enumerate(x_names):
-                f_id = dataset_ctx.get(f"XAXIS{'' if i==0 else i+1}_FIELD_ID")
-                if f_id:
-                    deep_update_field_names(view_info, f_id, x_name)
-
-            for i, y_name in enumerate(y_names):
-                f_id = dataset_ctx.get(f"YAXIS{'' if i==0 else i+1}_FIELD_ID")
-                if f_id:
-                    deep_update_field_names(view_info, f_id, y_name)
-
-            # 最终保底：如果还有残留的“访问次数”或“访问平台”，强行全局替换
-            def brute_force_replace(obj, search_list, replace_list):
-                if isinstance(obj, dict):
-                    for k, v in obj.items():
-                        if isinstance(v, str):
-                            for s, r in zip(search_list, replace_list):
-                                if s in v:
-                                    obj[k] = v.replace(s, r)
-                        else:
-                            brute_force_replace(v, search_list, replace_list)
-                elif isinstance(obj, list):
-                    for item in obj:
-                        brute_force_replace(item, search_list, replace_list)
-
-            # Use primary X/Y names for brute force fallback
-            if x_names and y_names:
-                brute_force_replace(view_info, ["访问平台", "访问次数", "浏览量"], [x_names[0], y_names[0], y_names[0]])
+        payload["canvasViewInfo"][view_id]["title"] = title
 
         # If layout is provided, override it in componentData
         if "componentData" in payload:
@@ -259,32 +253,40 @@ class DataEaseChartEngine:
         })
 
         print(f"Deploying chart '{title}' (Type: {chart_type})...")
+        return self.save_and_publish_dashboard(payload, [view_id])
 
-        save_r = self.client.post(
-            "/dataVisualization/saveCanvas", payload, timeout=30
-        )
+    def save_and_publish_dashboard(self, payload, active_view_ids):
+        def post_dashboard_command(command, body):
+            response = self.client.post(f"/dataVisualization/{command}", body, timeout=30)
+            try:
+                result = response.json() if response.content else {}
+            except ValueError as exc:
+                response.raise_for_status()
+                raise RuntimeError(f"{command} returned an invalid JSON response") from exc
+            if not isinstance(result, dict):
+                raise RuntimeError(f"{command} returned an unexpected response")
+            if not response.ok or result.get("code", 0) not in (0, "0"):
+                message = result.get("msg") or response.reason
+                raise RuntimeError(f"{command} failed: {message}")
+            return result.get("data")
 
-        if save_r.status_code != 200:
-            raise Exception(f"saveCanvas failed: {save_r.text}")
+        dashboard_id = post_dashboard_command("saveCanvas", payload)
+        if not str(dashboard_id).isdigit():
+            raise RuntimeError("saveCanvas did not return a dashboard ID")
 
-        dashboard_id = str(save_r.json()["data"])
-
-        # 6. Publish
-        self.client.post(
-            "/dataVisualization/updatePublishStatus",
+        post_dashboard_command(
+            "updatePublishStatus",
             {
-                "id": dashboard_id,
-                "name": board_name,
-                "activeViewIds": [view_id],
+                "id": str(dashboard_id),
+                "name": payload["name"],
+                "activeViewIds": active_view_ids,
                 "status": 1,
                 "type": "dashboard",
-                "mobileLayout": False
+                "mobileLayout": payload["mobileLayout"],
             },
-            timeout=30,
         )
 
-        # Generate preview URL
-        return dashboard_id, f"{self.base_url}/#/preview?dvId={dashboard_id}&dvType=dashboard&ignoreParams=true"
+        return str(dashboard_id), f"{self.base_url}/#/preview?dvId={dashboard_id}&dvType=dashboard&ignoreParams=true"
 
     @staticmethod
     def rand_id():

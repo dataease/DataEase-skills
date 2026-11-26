@@ -50,19 +50,23 @@ DATAEASE_USERNAME=admin          # 可选，用于密码登录
 DATAEASE_PASSWORD=your_password  # 可选
 DATAEASE_LOGIN_ORIGIN=0          # 登录源
 
-# 截图输出目录（必须在 OpenClaw workspace 内才能用 MEDIA: 展示,不输入默认直接在 OpenClaw workspace 内创建）
-DATAEASE_OUTPUT_DIR=/Users/username/.openclaw/workspace/dataease-output
+# 可选，指定当前智能体工作区中的截图输出目录
+# DATAEASE_OUTPUT_DIR=/绝对路径/当前工作区/dataease-output
 ```
 
-### 2. 安装截图依赖
+### 2. 安装依赖与定位脚本
 
-首次使用需安装 Playwright 浏览器：
+以本 `SKILL.md` 所在目录为技能目录。先切换到该目录再运行本文的安装命令和脚本示例，或使用 `scripts/` 下脚本的绝对路径。`.env` 放在技能目录中，与 `SKILL.md` 同级。
+
+图表部署需要 Python 3，自动截图还需要 Node.js 和 Playwright Chromium。首次使用时在技能目录执行：
 
 ```bash
-cd {baseDir}
+python3 -m pip install requests PyJWT cryptography
 npm install
 npx playwright install chromium
 ```
+
+在 WorkBuddy 中，技能目录可能与当前任务工作区不同。需要在对话中交付截图时，请将 `DATAEASE_OUTPUT_DIR` 指向任务工作区内的绝对路径，或在直接导出时用 `--output-dir` 指定该路径。
 
 ### 3. 验证连接
 
@@ -115,6 +119,7 @@ python3 scripts/deploy.py <type> <title> <dataset> <x_fields> <y_fields>
 python3 scripts/deploy.py bar '各产品销售额' '销售数据' '产品' '实际销售'
 python3 scripts/deploy.py bar '销售对比' '销售数据' '公司' '期望销售,实际销售'
 python3 scripts/deploy.py pie '产品占比' '销售数据' '产品类别' '实际销售'
+python3 scripts/deploy.py table_info '销售明细' '销售数据' '产品,地区,实际销售' ''
 ```
 
 **可选参数**：
@@ -122,7 +127,7 @@ python3 scripts/deploy.py pie '产品占比' '销售数据' '产品类别' '实�
 
 **输出**：
 - 自动截图并返回 JSON 结果（包含 `screenshot` 路径）
-- Agent 应使用 `MEDIA:<screenshot_path>` 展示截图
+- 使用当前智能体的文件展示能力交付截图，并同时提供仪表板访问链接
 
 ### 多图表看板部署
 ```bash
@@ -240,17 +245,10 @@ python3 scripts/capture_dashboard.py capture \
 }
 ```
 
-**Agent 必须执行：**
-1. 读取 `saved_file` 路径
-2. 使用 `MEDIA:<saved_file>` 语法直接发送到对话中
+读取 `saved_file` 路径，使用当前对话支持的方式交付文件：
 
-**示例：**
-```
-MEDIA:/path/to/output/仪表板名_123456.jpg
-MEDIA:/path/to/output/仪表板名_123456.pdf
-```
-
-**不要只返回文件路径，必须使用 MEDIA: 发送文件！**
+- WorkBuddy：将实际生成的图片或 PDF 作为文件交付。能预览图片时直接展示，并提供文件链接。
+- OpenClaw：对工作区中的文件使用 `MEDIA:<saved_file>`。
 
 ---
 
@@ -291,9 +289,8 @@ MEDIA:/path/to/output/仪表板名_123456.pdf
 ```
 
 **Agent 处理流程**：
-1. 读取 `screenshot` 路径图片
-2. 使用 `MEDIA:<screenshot_path>` 展示
-3. 同时提供访问链接
+1. 从 `screenshot` 读取截图路径，按上文的导出结果处理方式交付。
+2. 提供仪表板访问链接。若截图失败，保留链接并说明 `screenshot_error`。
 
 ### 截图导出结果
 

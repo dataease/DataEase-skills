@@ -1,8 +1,8 @@
-import json, re, time, random, os, sys
+import json
+import os
+import time
 from typing import List, Dict, Any
 
-# Local SDK client
-from client import DataEaseClient
 from engine import DataEaseChartEngine
 
 class MultiDataEaseChartEngine(DataEaseChartEngine):
@@ -13,96 +13,10 @@ class MultiDataEaseChartEngine(DataEaseChartEngine):
         """
         Reads the single chart template, applies parameters, and extracts the componentData & canvasViewInfo.
         """
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-        tpl_dir = os.path.join(base_dir, "..", "templates", f"chart_{chart_type}")
-
-        if not os.path.exists(tpl_dir):
-            raise FileNotFoundError(f"Template directory {tpl_dir} not found")
-
-        with open(os.path.join(tpl_dir, "template.j2")) as f:
-            template_str = f.read()
-
-        with open(os.path.join(tpl_dir, "params.json")) as f:
-            raw_params = json.load(f)
-
-        # Build Context (Flatten params + dynamic IDs)
-        ctx = {}
-        def flatten_dict(d):
-            items = {}
-            for k, v in d.items():
-                if isinstance(v, dict):
-                    items.update(flatten_dict(v))
-                elif not k.startswith("_"):
-                    items[k] = v
-            return items
-
-        ctx.update(flatten_dict(raw_params))
-        ctx.update(self.get_dataset_ctx(dataset_id, x_names, y_names))
-
-        # Runtime Randomization
-        # SCENE_ID is usually "0" for base
-        ctx.update({"VIEW_ID": view_id, "SCENE_ID": "0"})
-
-        # Sub placeholder
-        def rep(m):
-            k = m.group(1).strip()
-            if k in ctx:
-                return str(ctx[k])
-            return m.group(0)
-
-        rendered = re.sub(r"\{\{\s*(\w+)\s*\}\}", rep, template_str)
-        payload = json.loads(rendered)
-
-        # Extract canvasViewInfo
-        canvas_view_info = payload.get("canvasViewInfo", {})
-        target_view_info = canvas_view_info.get(view_id)
-        if not target_view_info:
-            raise ValueError(f"View ID {view_id} not found in the rendered template!")
-
-        # Override Chart Title in view_info if provided
+        payload = self.render_chart_template(chart_type, dataset_id, x_names, y_names, view_id, view_id)
+        target_view_info = payload["canvasViewInfo"][view_id]
         if title:
             target_view_info["title"] = title
-
-        # --- Fix: Robust field name replacement ---
-        def deep_update_field_names(obj, target_id, new_name):
-            if isinstance(obj, dict):
-                if str(obj.get("id")) == str(target_id):
-                    obj["name"] = new_name
-                    if "description" in obj: obj["description"] = new_name
-                    if "originName" in obj: obj["originName"] = new_name
-                    if "dbFieldName" in obj: obj["dbFieldName"] = None
-                    if "optionLabel" in obj:
-                        obj["optionLabel"] = new_name + (obj["optionLabel"].partition("(")[1] + obj["optionLabel"].partition("(")[2] if "(" in obj["optionLabel"] else "")
-                    if "optionShowName" in obj:
-                        obj["optionShowName"] = new_name + (obj["optionShowName"].partition("(")[1] + obj["optionShowName"].partition("(")[2] if "(" in obj["optionShowName"] else "")
-                for v in obj.values():
-                    deep_update_field_names(v, target_id, new_name)
-            elif isinstance(obj, list):
-                for item in obj:
-                    deep_update_field_names(item, target_id, new_name)
-
-        dataset_ctx = self.get_dataset_ctx(dataset_id, x_names, y_names)
-        for i, x_name in enumerate(x_names):
-            f_id = dataset_ctx.get(f"XAXIS{'' if i==0 else i+1}_FIELD_ID")
-            if f_id: deep_update_field_names(target_view_info, f_id, x_name)
-
-        for i, y_name in enumerate(y_names):
-            f_id = dataset_ctx.get(f"YAXIS{'' if i==0 else i+1}_FIELD_ID")
-            if f_id: deep_update_field_names(target_view_info, f_id, y_name)
-
-        def brute_force_replace(obj, search_list, replace_list):
-            if isinstance(obj, dict):
-                for k, v in obj.items():
-                    if isinstance(v, str):
-                        for s, r in zip(search_list, replace_list):
-                            if s in v: obj[k] = v.replace(s, r)
-                    else: brute_force_replace(v, search_list, replace_list)
-            elif isinstance(obj, list):
-                for item in obj: brute_force_replace(item, search_list, replace_list)
-
-        if x_names and y_names:
-            brute_force_replace(target_view_info, ["访问平台", "访问次数", "浏览量"], [x_names[0], y_names[0], y_names[0]])
-        # --- End Fix ---
 
         # Extract componentData
         component_data_str = payload.get("componentData", "[]")
@@ -216,30 +130,4 @@ class MultiDataEaseChartEngine(DataEaseChartEngine):
         }
 
         print(f"Deploying multi-chart dashboard '{title}' with {len(charts_config)} charts...")
-
-        save_r = self.client.post(
-            "/dataVisualization/saveCanvas", dashboard_payload, timeout=30
-        )
-
-        if save_r.status_code != 200:
-            raise Exception(f"saveCanvas failed: {save_r.text}")
-
-        dashboard_id = str(save_r.json()["data"])
-
-        # Publish
-        self.client.post(
-            "/dataVisualization/updatePublishStatus",
-            {
-                "id": dashboard_id,
-                "name": board_name,
-                "activeViewIds": active_view_ids,
-                "status": 1,
-                "type": "dashboard",
-                "mobileLayout": False
-            },
-            timeout=30,
-        )
-
-        return dashboard_id, f"{self.base_url}/#/preview?dvId={dashboard_id}&dvType=dashboard&ignoreParams=true"
-
-        return dashboard_id, f"{self.base_url}/#/preview?dvId={dashboard_id}&dvType=dashboard&ignoreParams=true"
+        return self.save_and_publish_dashboard(dashboard_payload, active_view_ids)

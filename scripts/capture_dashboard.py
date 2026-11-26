@@ -451,73 +451,7 @@ def build_preview_url(base_url, resource_id, busi_type):
     return url
 
 
-def resolve_capture_token(args, auth_context, target_path, target_payload=None):
-    request_mode = resolve_request_mode(args)
-    if getattr(args, "x_de_token", ""):
-        return args.x_de_token, {
-            "used_x_de_token": True,
-            "used_org_id": "",
-            "token_source": "user_supplied",
-            "auth_mode": "token",
-            "request_mode": request_mode,
-        }
-
-    if auth_context.get("auth_mode") == "password":
-        base_token = auth_context["x_de_token"]
-        if getattr(args, "org_id", ""):
-            switch_result = switch_organization(args.base_url, build_token_headers(base_token), args.org_id)
-            switch_data = extract_response_data(switch_result, "切换组织")
-            x_de_token = switch_data.get("token") if isinstance(switch_data, dict) else None
-            if not x_de_token:
-                raise ValueError("切换组织接口未返回 data.token")
-            return x_de_token, {
-                "used_x_de_token": True,
-                "used_org_id": str(args.org_id),
-                "token_exp": switch_data.get("exp"),
-                "token_source": "switched_org",
-                "auth_mode": "password",
-                "request_mode": request_mode,
-            }
-        return base_token, {
-            "used_x_de_token": True,
-            "used_org_id": "",
-            "token_exp": auth_context.get("token_exp"),
-            "token_source": "password_login",
-            "auth_mode": "password",
-            "request_mode": request_mode,
-        }
-
-    if getattr(args, "org_id", ""):
-        if request_mode == "gateway":
-            switch_headers = build_headers(auth_context)
-        else:
-            de_token = exchange_de_token(args.base_url, auth_context, f"/de2api/user/switch/{args.org_id}")
-            switch_headers = build_token_headers(de_token)
-        switch_result = switch_organization(args.base_url, switch_headers, args.org_id)
-        switch_data = extract_response_data(switch_result, "切换组织")
-        x_de_token = switch_data.get("token") if isinstance(switch_data, dict) else None
-        if not x_de_token:
-            raise ValueError("切换组织接口未返回 data.token")
-        return x_de_token, {
-            "used_x_de_token": True,
-            "used_org_id": str(args.org_id),
-            "token_exp": switch_data.get("exp"),
-            "token_source": "switched_org",
-            "auth_mode": "ask_token",
-            "request_mode": request_mode,
-        }
-
-    x_de_token = exchange_de_token(args.base_url, auth_context, target_path, target_payload)
-    return x_de_token, {
-        "used_x_de_token": True,
-        "used_org_id": "",
-        "token_source": "apisix_check",
-        "auth_mode": "ask_token",
-        "request_mode": request_mode,
-    }
-
-
-def run_browser_capture(preview_url, x_de_token, pixel, ext_wait_time, result_format, output_path):
+def run_browser_capture(preview_url, token, pixel, ext_wait_time, result_format, output_path, use_ask_token=False):
     if shutil.which("node") is None:
         raise RuntimeError("当前环境缺少 node 命令，无法执行本地浏览器截图")
     if not BROWSER_CAPTURE_SCRIPT.exists():
@@ -530,7 +464,7 @@ def run_browser_capture(preview_url, x_de_token, pixel, ext_wait_time, result_fo
         "--url",
         preview_url,
         "--token",
-        x_de_token,
+        token,
         "--width",
         str(width),
         "--height",
@@ -542,6 +476,8 @@ def run_browser_capture(preview_url, x_de_token, pixel, ext_wait_time, result_fo
         "--output",
         str(output_path),
     ]
+    if use_ask_token:
+        cmd.extend(["--auth-mode", "ask_token"])
     proc = subprocess.run(
         cmd,
         cwd=str(ROOT_DIR),
@@ -987,8 +923,11 @@ def command_list_resources(args, auth_context):
 def command_capture(args, auth_context):
     try:
         request_payload = {"busiFlag": args.busi_type, "resourceTable": args.resource_table}
-        x_de_token, runtime_info = resolve_capture_token(args, auth_context, "/de2api/dataVisualization/tree", request_payload)
-        headers = build_token_headers(x_de_token)
+        headers, runtime_info = resolve_runtime_headers(
+            args, auth_context, "/de2api/dataVisualization/tree", request_payload
+        )
+        ask_token = headers.get("X-DE-ASK-TOKEN")
+        token = ask_token or headers["X-DE-TOKEN"]
         resource_tree = query_resource_tree(args.base_url, headers, args.busi_type, args.resource_table)
         resources = flatten_tree(extract_tree_nodes(resource_tree))
 
@@ -1022,11 +961,12 @@ def command_capture(args, auth_context):
         preview_url = build_preview_url(args.base_url, target["id"], args.busi_type)
         browser_result = run_browser_capture(
             preview_url,
-            x_de_token,
+            token,
             args.pixel,
             args.ext_wait_time,
             args.result_format,
             output_path,
+            use_ask_token=bool(ask_token),
         )
     except Exception as err:
         extra = {

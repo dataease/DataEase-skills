@@ -12,7 +12,8 @@ function printHelp() {
 
 Options:
   --url            DataEase preview URL
-  --token          X-DE-TOKEN to inject into localStorage as user.token
+  --token          DataEase credential for API requests
+  --auth-mode      token (X-DE-TOKEN, default) or ask_token (X-DE-ASK-TOKEN)
   --width          Browser viewport width in pixels
   --height         Browser viewport height in pixels
   --wait-seconds   Extra wait time after canvas is visible
@@ -286,9 +287,13 @@ async function main() {
 
     const url = args.url;
     const token = args.token;
+    const authMode = args['auth-mode'] ?? 'token';
     const output = args.output;
     if (!url || !token || !output) {
       throw new Error('url, token and output are required');
+    }
+    if (!['token', 'ask_token'].includes(authMode)) {
+      throw new Error('auth-mode must be token or ask_token');
     }
 
     const width = parsePositiveInteger(args.width ?? '1920', 'width');
@@ -305,47 +310,49 @@ async function main() {
     ]);
 
     browser = await chromium.launch({ headless: true });
+    const apiUrl = new URL('de2api/', url);
     const context = await browser.newContext({
       viewport: { width, height },
       deviceScaleFactor: 1,
-      ignoreHTTPSErrors: true,
-      extraHTTPHeaders: {
-        'X-DE-TOKEN': token
-      }
+      ignoreHTTPSErrors: true
     });
-    await context.route('**/de2api/**', async route => {
+    await context.route(url => url.origin === apiUrl.origin && url.pathname.startsWith(apiUrl.pathname), async route => {
       const request = route.request();
-      const headers = {
-        ...request.headers(),
-        'X-DE-TOKEN': token
-      };
-      const url = request.url();
-      if (url.includes('/de2api/outerParams/getOuterParamsInfo/')) {
-        try {
-          const response = await route.fetch({ headers });
-          if (response.status() < 500) {
-            await route.fulfill({ response });
-            return;
-          }
-          debugLogs.push(`outerParams fallback: ${response.status()} ${url}`);
-        } catch (error) {
-          debugLogs.push(`outerParams fallback error: ${error?.message || String(error)}`);
-        }
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json;charset=UTF-8',
-          body: JSON.stringify({
-            code: 0,
-            msg: 'success',
-            data: {
-              outerParamsInfoMap: {},
-              outerParamsInfoBaseMap: {}
-            }
-          })
-        });
-        return;
+      const headers = { ...request.headers() };
+      if (authMode === 'ask_token') {
+        delete headers['x-de-token'];
+        headers['x-de-ask-token'] = token;
+      } else {
+        headers['x-de-token'] = token;
       }
-      await route.continue({ headers });
+      const requestUrl = new URL(request.url());
+      const allowOuterParamsFallback = requestUrl.pathname.startsWith(`${apiUrl.pathname}outerParams/getOuterParamsInfo/`);
+      try {
+        const response = await route.fetch({ headers, maxRedirects: 0 });
+        if (!allowOuterParamsFallback || response.status() < 500) {
+          await route.fulfill({ response });
+          return;
+        }
+        debugLogs.push(`outerParams fallback: ${response.status()} ${requestUrl}`);
+      } catch (error) {
+        debugLogs.push(`API request failed: ${requestUrl} ${error?.message || String(error)}`);
+        if (!allowOuterParamsFallback) {
+          await route.abort();
+          return;
+        }
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json;charset=UTF-8',
+        body: JSON.stringify({
+          code: 0,
+          msg: 'success',
+          data: {
+            outerParamsInfoMap: {},
+            outerParamsInfoBaseMap: {}
+          }
+        })
+      });
     });
     page = await context.newPage();
     const selector = '.canvas-container';
@@ -384,16 +391,21 @@ async function main() {
     });
 
     const now = Date.now();
+    const cachedToken = authMode === 'ask_token' ? 'dataease-skill-ask' : token;
     await page.addInitScript(
-      ({ injectedToken, cacheToken, cacheExp, cacheTime }) => {
+      ({ previewOrigin, injectedToken, cacheToken, cacheExp, cacheTime }) => {
+        if (window.location.origin !== previewOrigin) {
+          return;
+        }
         localStorage.setItem('user.token', cacheToken);
         localStorage.setItem('user.exp', cacheExp);
         localStorage.setItem('user.time', cacheTime);
         localStorage.setItem('__de_raw_token__', injectedToken);
       },
       {
-        injectedToken: token,
-        cacheToken: buildWsCacheItem(token, now),
+        previewOrigin: apiUrl.origin,
+        injectedToken: cachedToken,
+        cacheToken: buildWsCacheItem(cachedToken, now),
         cacheExp: buildWsCacheItem(now + 3600 * 1000, now),
         cacheTime: buildWsCacheItem(now, now)
       }
