@@ -10,6 +10,11 @@ from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.backends import default_backend
 import urllib3
 
+if __package__:
+    from .gateway_auth import gateway_headers
+else:
+    from gateway_auth import gateway_headers
+
 urllib3.disable_warnings()
 
 class DataEaseClient:
@@ -54,21 +59,25 @@ class DataEaseClient:
             "Content-Type": "application/json"
         }
 
-    def get(self, path, params=None):
-        url = f"{self.base_url}{self.api_prefix}{path}"
-        response = requests.get(url, headers=self._get_headers(), params=params, verify=False)
-        return response
+    def get(self, path, params=None, timeout=None):
+        return self._request("GET", path, params=params, timeout=timeout)
 
-    def post(self, path, payload=None):
+    def post(self, path, payload=None, timeout=None):
+        return self._request("POST", path, payload=payload, timeout=timeout)
+
+    def _request(self, method, path, params=None, payload=None, timeout=None):
         url = f"{self.base_url}{self.api_prefix}{path}"
-        response = requests.post(url, headers=self._get_headers(), json=payload, verify=False)
-        return response
+        request = requests.Request(method, url, headers=self._get_headers(), params=params, json=payload)
+        with requests.Session() as session:
+            prepared = session.prepare_request(request)
+            prepared.headers.update(gateway_headers(method, prepared.path_url))
+            settings = session.merge_environment_settings(prepared.url, {}, None, False, None)
+            return session.send(prepared, timeout=timeout, **settings)
 
     def get_dataset_fields(self, dataset_id):
         return self.post(f"/datasetField/listByDatasetGroup/{dataset_id}").json()
 
     def update_publish_status(self, dashboard_id, name, status=1, type='dashboard', mobile_layout=False, active_view_ids=None):
-        url = f"{self.base_url}{self.api_prefix}/dataVisualization/updatePublishStatus"
         payload = {
             "id": dashboard_id,
             "name": name,
@@ -77,6 +86,6 @@ class DataEaseClient:
             "status": status,
             "type": type
         }
-        response = requests.post(url, headers=self._get_headers(), json=payload, verify=False)
+        response = self.post("/dataVisualization/updatePublishStatus", payload)
         response.raise_for_status()
         return response.json()

@@ -21,6 +21,8 @@ from urllib.error import HTTPError, URLError
 # Add scripts to path for engine import
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
+from gateway_auth import sign_urllib_request
+
 
 def load_dotenv():
     """加载 .env 文件"""
@@ -109,7 +111,7 @@ def fetch_dekey(base_url, api_prefix):
     url = f"{base_url.rstrip('/')}{api_prefix}/dekey"
     request = Request(url, headers={"Accept": "application/json;charset=UTF-8"}, method="GET")
     try:
-        with urlopen(request, timeout=30) as response:
+        with urlopen(sign_urllib_request(request), timeout=30) as response:
             payload = json.loads(response.read().decode("utf-8"))
             data = payload.get("data")
             if not isinstance(data, str) or not data:
@@ -192,7 +194,7 @@ def login_with_password(base_url, api_prefix, username, password):
     )
 
     try:
-        with urlopen(request, timeout=30) as response:
+        with urlopen(sign_urllib_request(request), timeout=30) as response:
             result = json.loads(response.read().decode("utf-8"))
             if result.get("code") not in (None, 0):
                 raise RuntimeError(f"登录失败: {result.get('msg', '未知错误')}")
@@ -216,7 +218,7 @@ def make_request(url, headers, payload=None, method="POST"):
     data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
     request = Request(url, data=data, headers=headers, method=method)
     try:
-        with urlopen(request, timeout=30) as response:
+        with urlopen(sign_urllib_request(request), timeout=30) as response:
             return json.loads(response.read().decode("utf-8"))
     except HTTPError as err:
         body = err.read().decode("utf-8", errors="replace")
@@ -250,7 +252,7 @@ def get_dataset_fields(base_url, api_prefix, headers, dataset_id):
     url = f"{base_url.rstrip('/')}{api_prefix}/datasetTree/details/{dataset_id}"
     request = Request(url, headers=headers, method="GET")
     try:
-        with urlopen(request, timeout=30) as response:
+        with urlopen(sign_urllib_request(request), timeout=30) as response:
             result = json.loads(response.read().decode("utf-8"))
             fields = result.get('data', {}).get('allFields', [])
             if fields:

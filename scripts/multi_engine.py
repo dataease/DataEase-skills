@@ -1,4 +1,4 @@
-import json, re, time, random, os, sys, requests
+import json, re, time, random, os, sys
 from typing import List, Dict, Any
 
 # Local SDK client
@@ -215,12 +215,10 @@ class MultiDataEaseChartEngine(DataEaseChartEngine):
             "contentId": content_id
         }
 
-        headers = self.client._get_headers()
         print(f"Deploying multi-chart dashboard '{title}' with {len(charts_config)} charts...")
 
-        save_r = requests.post(
-            f"{self.base_url}{self.api_prefix}/dataVisualization/saveCanvas",
-            headers=headers, json=dashboard_payload, verify=False, timeout=30
+        save_r = self.client.post(
+            "/dataVisualization/saveCanvas", dashboard_payload, timeout=30
         )
 
         if save_r.status_code != 200:
@@ -229,17 +227,17 @@ class MultiDataEaseChartEngine(DataEaseChartEngine):
         dashboard_id = str(save_r.json()["data"])
 
         # Publish
-        requests.post(
-            f"{self.base_url}{self.api_prefix}/dataVisualization/updatePublishStatus",
-            headers=headers, verify=False, timeout=30,
-            json={
+        self.client.post(
+            "/dataVisualization/updatePublishStatus",
+            {
                 "id": dashboard_id,
                 "name": board_name,
                 "activeViewIds": active_view_ids,
                 "status": 1,
                 "type": "dashboard",
                 "mobileLayout": False
-            }
+            },
+            timeout=30,
         )
 
         return dashboard_id, f"{self.base_url}/#/preview?dvId={dashboard_id}&dvType=dashboard&ignoreParams=true"

@@ -1,6 +1,4 @@
-import json, re, time, random, os, sys, requests
-import urllib3
-urllib3.disable_warnings()
+import json, re, time, random, os, sys
 
 # Local SDK client
 from client import DataEaseClient
@@ -9,16 +7,13 @@ class DataEaseChartEngine:
     def __init__(self, base_url, ak, sk):
         self.client = DataEaseClient(base_url, ak, sk)
         self.base_url = base_url.rstrip('/')
-        self.api_prefix = os.environ.get('DATAEASE_API_PREFIX', '/de2api')
 
     def resolve_dataset_id(self, name_or_id):
         """Resolve dataset name to ID using /datasetTree/tree if needed"""
         if str(name_or_id).isdigit() and len(str(name_or_id)) > 10:
             return name_or_id
 
-        url = f"{self.base_url}{self.api_prefix}/datasetTree/tree"
-        headers = self.client._get_headers()
-        resp = requests.post(url, headers=headers, json={"busiFlag": "dataset"}, verify=False, timeout=30)
+        resp = self.client.post("/datasetTree/tree", {"busiFlag": "dataset"}, timeout=30)
 
         if resp.status_code != 200:
             raise Exception(f"Failed to fetch dataset tree: {resp.text}")
@@ -46,9 +41,7 @@ class DataEaseChartEngine:
         dataset_id = self.resolve_dataset_id(dataset_name_or_id)
 
         # DataEase v2 often uses datasetGroup for the tree structure
-        url = f"{self.base_url}{self.api_prefix}/datasetTree/details/{dataset_id}"
-        headers = self.client._get_headers()
-        resp = requests.get(url, headers=headers, verify=False, timeout=30)
+        resp = self.client.get(f"/datasetTree/details/{dataset_id}", timeout=30)
 
         if resp.status_code != 200:
             # Fallback to the original method if the specific tree detail endpoint fails
@@ -265,12 +258,10 @@ class DataEaseChartEngine:
             "mobileLayout": False
         })
 
-        headers = self.client._get_headers()
         print(f"Deploying chart '{title}' (Type: {chart_type})...")
 
-        save_r = requests.post(
-            f"{self.base_url}{self.api_prefix}/dataVisualization/saveCanvas",
-            headers=headers, json=payload, verify=False, timeout=30
+        save_r = self.client.post(
+            "/dataVisualization/saveCanvas", payload, timeout=30
         )
 
         if save_r.status_code != 200:
@@ -279,17 +270,17 @@ class DataEaseChartEngine:
         dashboard_id = str(save_r.json()["data"])
 
         # 6. Publish
-        requests.post(
-            f"{self.base_url}{self.api_prefix}/dataVisualization/updatePublishStatus",
-            headers=headers, verify=False, timeout=30,
-            json={
+        self.client.post(
+            "/dataVisualization/updatePublishStatus",
+            {
                 "id": dashboard_id,
                 "name": board_name,
                 "activeViewIds": [view_id],
                 "status": 1,
                 "type": "dashboard",
                 "mobileLayout": False
-            }
+            },
+            timeout=30,
         )
 
         # Generate preview URL

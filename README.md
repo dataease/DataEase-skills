@@ -35,6 +35,7 @@ DATAEASE_BASE_URL=https://your-dataease.example.com
 DATAEASE_API_PREFIX=/de2api
 DATAEASE_ACCESS_KEY=your_access_key
 DATAEASE_SECRET_KEY=your_secret_key
+DATAEASE_HMAC_SECRET_KEY=
 DATAEASE_USERNAME=admin
 DATAEASE_PASSWORD=your_password
 DATAEASE_LOGIN_ORIGIN=0
@@ -43,6 +44,10 @@ DATAEASE_LOGIN_ORIGIN=0
 **认证方式（二选一）：**
 - AK/SK：配置 `ACCESS_KEY` + `SECRET_KEY`
 - 密码登录：配置 `USERNAME` + `PASSWORD`
+
+通过启用了 HMAC 的 DataEase 网关连接时，将安全设置中 HMAC 的 **Secret Key** 填入
+`DATAEASE_HMAC_SECRET_KEY`。采用 AK/SK 登录时，继续在 `DATAEASE_SECRET_KEY` 中填写用户的
+Secret Key。网关关闭 HMAC 时，留空 `DATAEASE_HMAC_SECRET_KEY`。
 
 ### 3. 使用示例
 

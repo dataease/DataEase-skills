@@ -44,6 +44,8 @@ security:
 DATAEASE_BASE_URL=https://your-dataease.example.com
 DATAEASE_ACCESS_KEY=your_access_key
 DATAEASE_SECRET_KEY=your_secret_key
+# 网关开启 HMAC 时填写安全设置中的 Secret Key
+DATAEASE_HMAC_SECRET_KEY=
 DATAEASE_USERNAME=admin          # 可选，用于密码登录
 DATAEASE_PASSWORD=your_password  # 可选
 DATAEASE_LOGIN_ORIGIN=0          # 登录源

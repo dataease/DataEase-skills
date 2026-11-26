@@ -18,6 +18,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+if __package__:
+    from .gateway_auth import sign_urllib_request
+else:
+    from gateway_auth import sign_urllib_request
+
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_ALIAS_FILE = ROOT_DIR / "references" / "resource_aliases.json"
@@ -233,7 +238,7 @@ def post_json(url, payload, headers, timeout=60):
     forwarded_headers.setdefault("X-Forwarded-Method", "POST")
     request = Request(url, data=data, headers=forwarded_headers, method="POST")
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with urlopen(sign_urllib_request(request), timeout=timeout) as response:
             return response.status, dict(response.headers), response.read()
     except HTTPError as err:
         body = err.read().decode("utf-8", errors="replace")
@@ -245,7 +250,7 @@ def post_json(url, payload, headers, timeout=60):
 def get_bytes(url, headers=None, timeout=60):
     request = Request(url, headers=dict(headers or {}), method="GET")
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with urlopen(sign_urllib_request(request), timeout=timeout) as response:
             return response.status, dict(response.headers), response.read()
     except HTTPError as err:
         body = err.read().decode("utf-8", errors="replace")
