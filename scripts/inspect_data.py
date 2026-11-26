@@ -175,8 +175,8 @@ def login_with_password(base_url, api_prefix, username, password):
     public_key = proc.stdout.decode("utf-8").strip()
 
     # RSA 加密用户名和密码
-    encrypted_name = rsa_encrypt(username, dekey)
-    encrypted_pwd = rsa_encrypt(password, dekey)
+    encrypted_name = rsa_encrypt(username, public_key)
+    encrypted_pwd = rsa_encrypt(password, public_key)
     login_origin = int(os.environ.get("DATAEASE_LOGIN_ORIGIN", "0"))
 
     payload = {
@@ -198,7 +198,11 @@ def login_with_password(base_url, api_prefix, username, password):
             result = json.loads(response.read().decode("utf-8"))
             if result.get("code") not in (None, 0):
                 raise RuntimeError(f"登录失败: {result.get('msg', '未知错误')}")
-            return result.get("data")
+            data = result.get("data")
+            # data 可能是 dict {"token": "...", ...} 或直接是 token 字符串
+            if isinstance(data, dict):
+                return data.get("token") or data
+            return data
     except HTTPError as err:
         body = err.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"登录请求失败: {err.code} - {body}")
